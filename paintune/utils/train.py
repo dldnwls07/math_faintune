@@ -1,15 +1,17 @@
+import json
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
 import torch
-from datasets import load_dataset
+from datasets import Dataset
 from transformers import AutoModelForSeq2SeqLM, TrainingArguments, Trainer
 from paintune.utils.config import (
     MODEL_CHECKPOINT, DATA_PATH, OUTPUT_DIR, BATCH_SIZE, NUM_EPOCHS,
     LEARNING_RATE, WEIGHT_DECAY
 )
 from paintune.utils.preprocess import load_tokenizer, preprocess_function
+from paintune.utils.problem_generator import generate_problems
 from peft import get_peft_model, LoraConfig, TaskType
 
 def build_training_args(output_dir=OUTPUT_DIR):
@@ -29,15 +31,20 @@ def build_training_args(output_dir=OUTPUT_DIR):
         fp16=torch.cuda.is_available(),  # 16비트 정밀도는 GPU에서만
     )
 
-def main():
-    # 1) 데이터셋 로드
-    data_files = {"train": DATA_PATH}
-    dataset = load_dataset("json", data_files=data_files)
+def load_splits(path, test_size=0.1, seed=42):
+    with open(path, encoding="utf-8") as f:
+        rows = json.load(f) + generate_problems()
+    # 같은 문제가 학습/평가에 걸치지 않도록 질문 기준으로 중복을 없앤 뒤 나눈다
+    problems = {}
+    for row in rows:
+        problems.setdefault(" ".join(row["question"].split()), row)
+    return Dataset.from_list(list(problems.values())).train_test_split(test_size=test_size, seed=seed)
 
-    # 데이터셋 분할
-    train_test_split = dataset["train"].train_test_split(test_size=0.1)
-    train_dataset = train_test_split["train"]
-    eval_dataset = train_test_split["test"]
+def main():
+    # 1) 데이터셋 로드 및 분할
+    splits = load_splits(DATA_PATH)
+    train_dataset = splits["train"]
+    eval_dataset = splits["test"]
 
     # 2) 토크나이저 로드
     tokenizer = load_tokenizer(MODEL_CHECKPOINT)
