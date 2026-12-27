@@ -1,6 +1,5 @@
 import re
 import numpy as np
-from datasets import load_metric
 
 def extract_final_answer(text):
     """최종 답변 추출 함수"""
