@@ -1,49 +1,91 @@
+"""토크나이저 로딩, 학습용 전처리, 라벨 패딩 마스킹 및 디코딩."""
+
 from transformers import AutoTokenizer
 
-def load_tokenizer(model_checkpoint):
+from paintune.utils import config
+from paintune.utils.prompting import build_prompt, build_target
+
+LABEL_IGNORE_INDEX = -100
+
+
+def _unwrap_text(value) -> str:
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    if value is None:
+        return ""
+    return str(value)
+
+
+def load_tokenizer(model_checkpoint: str):
     return AutoTokenizer.from_pretrained(model_checkpoint)
 
-def preprocess_function(examples, tokenizer):
-    """확률통계 문제에 특화된 전처리 함수"""
+
+def mask_label_padding(label_ids, pad_token_id, attention_mask=None):
+    """패딩 위치의 라벨 토큰을 손실 제외 인덱스(-100)로 바꾼다."""
+    masked_batch = []
+    for row_idx, row in enumerate(label_ids):
+        mask_row = attention_mask[row_idx] if attention_mask is not None else None
+        masked_row = []
+        for col_idx, token_id in enumerate(row):
+            is_pad_token = pad_token_id is not None and token_id == pad_token_id
+            is_masked = mask_row is not None and mask_row[col_idx] == 0
+            masked_row.append(LABEL_IGNORE_INDEX if (is_pad_token or is_masked) else token_id)
+        masked_batch.append(masked_row)
+    return masked_batch
+
+
+def preprocess_function(
+    examples,
+    tokenizer,
+    max_input_length: int | None = None,
+    max_target_length: int | None = None,
+):
+    """확률·통계 문제를 표준 프롬프트와 실제 풀이 기반 타깃으로 토큰화한다."""
+    questions = examples["question"]
+    answers = examples["answer"]
+    explanations = examples.get("explanation")
+
     input_texts = []
     target_texts = []
-    
-    for i in range(len(examples["question"])):
-        question = examples["question"][i]
-        answer = examples["answer"][i]
-        
-        # 리스트 처리
-        if isinstance(question, list): question = question[0] if question else ""
-        if isinstance(answer, list): answer = answer[0] if answer else ""
-        
-    
-        # 문제 유형 감지 및 특화된 프롬프트 생성
-        if any(term in question.lower() for term in ["확률", "probability", "경우의 수"]):
-            input_text = "확률 문제: " + str(question) + " 확률 공식을 이용하여 풀이하시오."
-        elif any(term in question.lower() for term in ["통계", "statistics", "평균", "분산"]):
-            input_text = "통계 문제: " + str(question) + " 통계 개념을 이용하여 풀이하시오."
-        else:
-            input_text = "수학 문제: " + str(question)
-            
-        # 단계별 풀이 유도 (Chain-of-Thought)
-        target_text = "풀이 과정: 이 문제를 단계별로 접근해보면...\n답: " + str(answer)
-        
-        input_texts.append(input_text)
-        target_texts.append(target_text)
-    
+
+    for i in range(len(questions)):
+        question = _unwrap_text(questions[i])
+        answer = _unwrap_text(answers[i])
+        explanation = _unwrap_text(explanations[i]) if explanations is not None else ""
+
+        input_texts.append(build_prompt(question))
+        target_texts.append(build_target(answer=answer, explanation=explanation))
+
     model_inputs = tokenizer(
         input_texts,
-        max_length=128,
+        max_length=config.MAX_INPUT_LENGTH if max_input_length is None else max_input_length,
         truncation=True,
         padding="max_length",
     )
-    
+
     labels = tokenizer(
         target_texts,
-        max_length=32,
+        max_length=config.MAX_TARGET_LENGTH if max_target_length is None else max_target_length,
         truncation=True,
         padding="max_length",
     )
-    
-    model_inputs["labels"] = labels["input_ids"]
+
+    model_inputs["labels"] = mask_label_padding(
+        labels["input_ids"],
+        pad_token_id=getattr(tokenizer, "pad_token_id", None),
+        attention_mask=labels.get("attention_mask"),
+    )
     return model_inputs
+
+
+def decode_token_ids(token_ids, tokenizer) -> list[str]:
+    """음수 마스킹 인덱스(-100 등)를 pad 토큰 ID로 복원한 뒤 일괄 디코딩한다."""
+    pad_token_id = getattr(tokenizer, "pad_token_id", None)
+    replacement = pad_token_id if pad_token_id is not None else 0
+
+    rows = token_ids.tolist() if hasattr(token_ids, "tolist") else token_ids
+    cleaned_rows = [
+        [replacement if int(token_id) < 0 else int(token_id) for token_id in row]
+        for row in rows
+    ]
+    return tokenizer.batch_decode(cleaned_rows, skip_special_tokens=True)
