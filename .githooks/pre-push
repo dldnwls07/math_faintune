@@ -22,7 +22,8 @@ if [ -d ".github/workflows" ]; then
   exit 1
 fi
 
-check_paths "추적 파일" "$(git ls-files)"
+tracked_paths="$(git -c core.quotepath=false ls-files)"
+check_paths "추적 파일" "$tracked_paths"
 
 if [ ! -t 0 ]; then
   zero_sha="0000000000000000000000000000000000000000"
@@ -35,7 +36,8 @@ if [ ! -t 0 ]; then
       continue
     fi
     has_push_ref=1
-    check_paths "$local_sha" "$(git ls-tree -r --name-only "$local_sha")"
+    tree_paths="$(git -c core.quotepath=false ls-tree -r --name-only "$local_sha")"
+    check_paths "$local_sha" "$tree_paths"
   done
   if [ "$saw_stdin" -eq 1 ] && [ "$has_push_ref" -eq 0 ]; then
     exit 0
