@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+if [ -d ".github/workflows" ] || [ -n "$(git ls-files -- '.github/workflows' '.github/workflows/*')" ]; then
+  echo "[pre-push] 오류: .github/workflows/는 허용되지 않습니다." >&2
+  exit 1
+fi
+
+if [ -n "$(git ls-files -- '.history' '.history/*')" ]; then
+  echo "[pre-push] 오류: 추적 중인 .history/ 파일이 남아 있습니다." >&2
+  exit 1
+fi
+
+if [ -n "${PYTHON:-}" ]; then
+  PYTHON_BIN="$PYTHON"
+elif [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+  PYTHON_BIN="$REPO_ROOT/.venv/bin/python"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+else
+  echo "[pre-push] 오류: 실행할 Python 인터프리터를 찾을 수 없습니다." >&2
+  exit 1
+fi
+
+export HF_HUB_OFFLINE=1
+"$PYTHON_BIN" -m compileall -q paintune tests
+"$PYTHON_BIN" -m pytest -q
