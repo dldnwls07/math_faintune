@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+check_paths() {
+  local label="$1"
+  local paths="$2"
+  if grep -iEq '^\.github/workflows(/|$)' <<<"$paths"; then
+    echo "[pre-push] 오류: ${label}에 .github/workflows/가 포함되어 있습니다." >&2
+    exit 1
+  fi
+  if grep -iEq '^\.history(/|$)' <<<"$paths"; then
+    echo "[pre-push] 오류: ${label}에 .history/ 파일이 포함되어 있습니다." >&2
+    exit 1
+  fi
+}
+
+if [ -d ".github/workflows" ]; then
+  echo "[pre-push] 오류: .github/workflows/ 디렉터리는 허용되지 않습니다." >&2
+  exit 1
+fi
+
+tracked_paths="$(git -c core.quotepath=false ls-files)"
+check_paths "추적 파일" "$tracked_paths"
+
+if [ ! -t 0 ]; then
+  zero_sha="0000000000000000000000000000000000000000"
+  saw_stdin=0
+  has_push_ref=0
+  while read -r _local_ref local_sha _remote_ref _remote_sha || [ -n "${local_sha:-}" ]; do
+    [ -z "${local_sha:-}" ] && continue
+    saw_stdin=1
+    if [ "$local_sha" = "$zero_sha" ]; then
+      continue
+    fi
+    has_push_ref=1
+    tree_paths="$(git -c core.quotepath=false ls-tree -r --name-only "$local_sha")"
+    check_paths "$local_sha" "$tree_paths"
+  done
+  if [ "$saw_stdin" -eq 1 ] && [ "$has_push_ref" -eq 0 ]; then
+    exit 0
+  fi
+fi
+
+if [ -n "${PYTHON:-}" ]; then
+  PYTHON_BIN="$PYTHON"
+elif [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+  PYTHON_BIN="$REPO_ROOT/.venv/bin/python"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="python3"
+elif command -v python >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+else
+  echo "[pre-push] 오류: 실행할 Python 인터프리터를 찾을 수 없습니다." >&2
+  exit 1
+fi
+
+export HF_HUB_OFFLINE=1
+"$PYTHON_BIN" -m compileall -q paintune tests
+"$PYTHON_BIN" -m pytest -q

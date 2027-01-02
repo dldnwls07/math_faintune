@@ -1,5 +1,14 @@
 __pycache__/
 *.pyc
+*.pyo
 *.egg-info/
+.venv/
+.pytest_cache/
+.history/
+.env
+.env.*
+results_math_specialized/
+logs/
+*.log
 graphify-out/
 .worktrees/
