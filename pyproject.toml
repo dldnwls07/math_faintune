@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "math-faintune"
 version = "0.1.0"
 requires-python = ">=3.11"
-# 학습에 필요한 의존성. API(app.py) 의존성은 app.py가 transformers 5.x로 옮겨진 뒤 추가한다.
+# 학습·추론에 필요한 핵심 의존성. API 서버 의존성은 [api] 선택 의존성으로 분리한다.
 dependencies = [
     "transformers==5.27.1",
     "torch==2.16.0",
@@ -16,7 +16,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest==9.2.0"]
+api = [
+    "fastapi==0.170.9",
+    "uvicorn==0.58.0",
+    "pydantic==2.14.4",
+]
+test = [
+    "pytest==9.2.0",
+    "httpx==0.29.0",
+    "math-faintune[api]",
+]
 
 [tool.setuptools.packages.find]
 include = ["paintune*"]
