@@ -1,5 +1,6 @@
 """학습된 Seq2Seq/LoRA 모델을 로드해 표준 프롬프트로 추론하는 모듈."""
 
+import json
 import threading
 from pathlib import Path
 
@@ -12,19 +13,33 @@ from paintune.utils.preprocess import load_tokenizer
 from paintune.utils.prompting import build_prompt
 
 
+def _resolve_adapter_base_checkpoint(model_path: Path) -> str | None:
+    adapter_config = json.loads((model_path / "adapter_config.json").read_text(encoding="utf-8"))
+    base_name = adapter_config.get("base_model_name_or_path")
+    if isinstance(base_name, str) and base_name.strip():
+        return base_name.strip()
+    return None
+
+
 def load_trained_model_and_tokenizer(model_dir=None, base_checkpoint=None):
     """저장된 전체 모델 또는 LoRA 어댑터와 토크나이저를 로드한다."""
     model_path = Path(model_dir or config.OUTPUT_DIR)
-    checkpoint = base_checkpoint or config.get_model_checkpoint()
     if not model_path.exists():
         raise FileNotFoundError(f"Trained model path not found: {model_path}")
+
+    has_adapter = (model_path / "adapter_config.json").exists()
+    checkpoint = (
+        base_checkpoint
+        or (_resolve_adapter_base_checkpoint(model_path) if has_adapter else None)
+        or config.get_model_checkpoint()
+    )
 
     if (model_path / "tokenizer_config.json").exists():
         tokenizer = load_tokenizer(str(model_path))
     else:
         tokenizer = load_tokenizer(checkpoint)
 
-    if (model_path / "adapter_config.json").exists():
+    if has_adapter:
         base_model = AutoModelForSeq2SeqLM.from_pretrained(checkpoint)
         model = PeftModel.from_pretrained(base_model, str(model_path))
     else:
@@ -76,22 +91,18 @@ class MathSolver:
     """지연 로딩과 테스트 주입을 지원하는 스레드 안전 추론 래퍼."""
 
     def __init__(self, loader=load_trained_model_and_tokenizer, model=None, tokenizer=None):
+        if (model is None) != (tokenizer is None):
+            raise ValueError("Both model and tokenizer must be provided together, or neither.")
         self._loader = loader
         self._model = model
         self._tokenizer = tokenizer
         self._lock = threading.Lock()
 
-    def _ensure_loaded(self):
-        if self._model is not None and self._tokenizer is not None:
-            return self._model, self._tokenizer
+    def solve(self, question: str) -> str:
         with self._lock:
             if self._model is None or self._tokenizer is None:
                 self._model, self._tokenizer = self._loader()
-        return self._model, self._tokenizer
-
-    def solve(self, question: str) -> str:
-        model, tokenizer = self._ensure_loaded()
-        return predict(model, tokenizer, question)
+            return predict(self._model, self._tokenizer, question)
 
 
 if __name__ == "__main__":

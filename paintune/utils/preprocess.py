@@ -83,9 +83,18 @@ def decode_token_ids(token_ids, tokenizer) -> list[str]:
     pad_token_id = getattr(tokenizer, "pad_token_id", None)
     replacement = pad_token_id if pad_token_id is not None else 0
 
-    rows = token_ids.tolist() if hasattr(token_ids, "tolist") else token_ids
-    cleaned_rows = [
-        [replacement if int(token_id) < 0 else int(token_id) for token_id in row]
-        for row in rows
-    ]
+    if hasattr(token_ids, "detach"):
+        rows = token_ids.detach().cpu().tolist()
+    elif hasattr(token_ids, "tolist"):
+        rows = token_ids.tolist()
+    else:
+        rows = token_ids
+
+    cleaned_rows = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)):
+            raise ValueError("token_ids must be a 2D batch of token IDs")
+        cleaned_rows.append(
+            [replacement if int(token_id) < 0 else int(token_id) for token_id in row]
+        )
     return tokenizer.batch_decode(cleaned_rows, skip_special_tokens=True)

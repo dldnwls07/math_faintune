@@ -19,6 +19,9 @@ class SolveRequest(BaseModel):
     @classmethod
     def strip_question(cls, value):
         if isinstance(value, str):
+            raw_limit = config.MAX_QUESTION_LENGTH * 2
+            if len(value) > raw_limit:
+                raise ValueError(f"question exceeds raw length limit ({raw_limit})")
             return value.strip()
         return value
 

@@ -3,6 +3,7 @@
 import ast
 from pathlib import Path
 
+import pytest
 import torch
 
 from paintune.utils import config, infer, preprocess, prompting
@@ -23,6 +24,7 @@ FORBIDDEN_DOMAIN_IMPORTS = {
     "pydantic",
     "numpy",
 }
+FORBIDDEN_OUTER_MODULES = {"config", "preprocess", "train", "infer", "app"}
 FORBIDDEN_APP_IMPORTS = {"langserve", "langchain_core"}
 
 
@@ -121,10 +123,63 @@ def test_prompt_unified_between_preprocess_and_infer():
     assert infer_tokenizer.calls[0] == expected_prompt
 
 
+def _imported_outer_modules(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    outer = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == "paintune" and len(parts) >= 3 and parts[1] == "utils":
+                    if parts[2] in FORBIDDEN_OUTER_MODULES:
+                        outer.add(parts[2])
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            parts = module.split(".") if module else []
+            if node.level > 0:
+                if parts and parts[0] in FORBIDDEN_OUTER_MODULES:
+                    outer.add(parts[0])
+                for alias in node.names:
+                    if alias.name in FORBIDDEN_OUTER_MODULES:
+                        outer.add(alias.name)
+            elif parts[:2] == ["paintune", "utils"]:
+                if len(parts) >= 3 and parts[2] in FORBIDDEN_OUTER_MODULES:
+                    outer.add(parts[2])
+                for alias in node.names:
+                    if alias.name in FORBIDDEN_OUTER_MODULES:
+                        outer.add(alias.name)
+    return outer
+
+
+def test_decode_token_ids_handles_batches_and_rejects_1d():
+    class CaptureTokenizer:
+        def __init__(self, pad_token_id):
+            self.pad_token_id = pad_token_id
+            self.last_batch = None
+
+        def batch_decode(self, sequences, skip_special_tokens=True):
+            self.last_batch = sequences
+            return ["ok" for _ in sequences]
+
+    tok = CaptureTokenizer(pad_token_id=0)
+    assert preprocess.decode_token_ids(torch.tensor([[2, -100, 3]]), tok) == ["ok"]
+    assert tok.last_batch == [[2, 0, 3]]
+
+    tok_none = CaptureTokenizer(pad_token_id=None)
+    assert preprocess.decode_token_ids([[-100, 5]], tok_none) == ["ok"]
+    assert tok_none.last_batch == [[0, 5]]
+
+    with pytest.raises(ValueError, match="2D batch"):
+        preprocess.decode_token_ids(torch.tensor([2, -100, 3]), tok)
+
+
 def test_architecture_boundaries_and_file_length():
     for rel_path in DOMAIN_FILES:
-        roots = _imported_roots(ROOT / rel_path)
+        file_path = ROOT / rel_path
+        roots = _imported_roots(file_path)
         assert not (roots & FORBIDDEN_DOMAIN_IMPORTS), f"{rel_path}: {roots & FORBIDDEN_DOMAIN_IMPORTS}"
+        outer = _imported_outer_modules(file_path)
+        assert not outer, f"{rel_path} imports outer modules: {outer}"
 
     app_path = ROOT / "paintune/utils/app.py"
     app_source = app_path.read_text(encoding="utf-8")

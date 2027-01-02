@@ -33,7 +33,7 @@ MAX_QUESTION_LENGTH = 500
 
 def get_model_checkpoint() -> str:
     """환경변수를 우선 적용해 사용할 모델 체크포인트를 반환한다."""
-    return os.environ.get(MODEL_CHECKPOINT_ENV_VAR, "").strip() or MODEL_CHECKPOINT
+    return os.environ.get(MODEL_CHECKPOINT_ENV_VAR, "").strip() or DEFAULT_MODEL_CHECKPOINT
 
 
 def get_api_host() -> str:
@@ -46,7 +46,14 @@ def get_api_port() -> int:
     raw = os.environ.get(API_PORT_ENV_VAR, "").strip()
     if not raw:
         return DEFAULT_API_PORT
-    port = int(raw)
+    try:
+        port = int(raw)
+    except ValueError:
+        raise ValueError(
+            f"{API_PORT_ENV_VAR} must be an integer between 1 and 65535, got {raw!r}"
+        ) from None
     if not 1 <= port <= 65535:
-        raise ValueError(f"{API_PORT_ENV_VAR} must be between 1 and 65535, got {port}")
+        raise ValueError(
+            f"{API_PORT_ENV_VAR} must be an integer between 1 and 65535, got {port}"
+        )
     return port

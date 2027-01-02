@@ -38,33 +38,77 @@ class FakeTokenizer:
         return ["답: 5/16" for _ in sequences]
 
 
-def test_training_args_on_cpu(monkeypatch, tmp_path):
+def test_training_args_precision_and_defaults(monkeypatch, tmp_path):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    args = train.build_training_args(output_dir=str(tmp_path))
+    cpu_args = train.build_training_args(output_dir=str(tmp_path), model_checkpoint="google/mt5-base")
 
-    assert args.fp16 is False
-    assert args.eval_strategy == args.save_strategy == "epoch"
-    assert args.learning_rate == config.LEARNING_RATE
-    assert args.weight_decay == config.WEIGHT_DECAY
-    assert args.predict_with_generate is True
-    assert args.generation_max_length == config.MAX_TARGET_LENGTH
+    assert cpu_args.fp16 is False
+    assert cpu_args.bf16 is False
+    assert cpu_args.eval_strategy == cpu_args.save_strategy == "epoch"
+    assert cpu_args.learning_rate == config.LEARNING_RATE
+    assert cpu_args.weight_decay == config.WEIGHT_DECAY
+    assert cpu_args.predict_with_generate is True
+    assert cpu_args.generation_max_length == config.MAX_TARGET_LENGTH
 
-
-def test_main_wires_up_to_evaluation(monkeypatch, tmp_path, capsys):
-    """작은 무작위 T5로 main()을 돌린다. train()은 순전파·생성 평가만 하는 evaluate()로 바꾼다."""
-    tiny = T5ForConditionalGeneration(
-        T5Config(
-            vocab_size=32,
-            d_model=8,
-            d_kv=4,
-            d_ff=16,
-            num_layers=1,
-            num_heads=2,
-            decoder_start_token_id=0,
-            pad_token_id=0,
-            eos_token_id=1,
-        )
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: False)
+    mt5_no_bf16 = train.build_training_args(
+        output_dir=str(tmp_path), model_checkpoint="google/mt5-base"
     )
+    assert mt5_no_bf16.fp16 is False
+    assert mt5_no_bf16.bf16 is False
+
+    # transformers가 실제 CUDA 없이 bf16/fp16 검증을 수행할 수 있으므로 인자 전달을 직접 확인한다.
+    captured_kwargs = []
+    original_cls = train.Seq2SeqTrainingArguments
+
+    def spy_args(**kwargs):
+        captured_kwargs.append(kwargs)
+        return kwargs
+
+    monkeypatch.setattr(train, "Seq2SeqTrainingArguments", spy_args)
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
+    train.build_training_args(output_dir=str(tmp_path), model_checkpoint="google/mt5-base")
+    assert captured_kwargs[-1]["fp16"] is False
+    assert captured_kwargs[-1]["bf16"] is True
+
+    train.build_training_args(output_dir=str(tmp_path), model_checkpoint="google/flan-t5-base")
+    assert captured_kwargs[-1]["fp16"] is True
+    assert captured_kwargs[-1]["bf16"] is False
+    monkeypatch.setattr(train, "Seq2SeqTrainingArguments", original_cls)
+
+
+@pytest.mark.parametrize("model_kind", ["t5", "mt5"])
+def test_main_wires_up_to_evaluation(monkeypatch, tmp_path, capsys, model_kind):
+    """작은 무작위 T5/mT5로 main()을 돌린다. train()은 순전파·생성 평가만 하는 evaluate()로 바꾼다."""
+    if model_kind == "mt5":
+        tiny = MT5ForConditionalGeneration(
+            MT5Config(
+                vocab_size=32,
+                d_model=8,
+                d_kv=4,
+                d_ff=16,
+                num_layers=1,
+                num_heads=2,
+                decoder_start_token_id=0,
+                pad_token_id=0,
+                eos_token_id=1,
+            )
+        )
+    else:
+        tiny = T5ForConditionalGeneration(
+            T5Config(
+                vocab_size=32,
+                d_model=8,
+                d_kv=4,
+                d_ff=16,
+                num_layers=1,
+                num_heads=2,
+                decoder_start_token_id=0,
+                pad_token_id=0,
+                eos_token_id=1,
+            )
+        )
     metrics = {}
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(train, "load_tokenizer", lambda _: FakeTokenizer())
@@ -135,8 +179,9 @@ def test_lora_target_modules_compatible_with_t5_and_mt5():
 
 def test_model_checkpoint_default_and_env_override(monkeypatch):
     monkeypatch.delenv(config.MODEL_CHECKPOINT_ENV_VAR, raising=False)
+    monkeypatch.setattr(config, "MODEL_CHECKPOINT", "stale/import-time-model")
     assert config.DEFAULT_MODEL_CHECKPOINT == "google/mt5-base"
-    assert config.get_model_checkpoint() == config.MODEL_CHECKPOINT
+    assert config.get_model_checkpoint() == config.DEFAULT_MODEL_CHECKPOINT
 
     monkeypatch.setenv(config.MODEL_CHECKPOINT_ENV_VAR, "custom/korean-seq2seq")
     assert config.get_model_checkpoint() == "custom/korean-seq2seq"

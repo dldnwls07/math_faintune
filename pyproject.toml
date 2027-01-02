@@ -24,9 +24,7 @@ api = [
 test = [
     "pytest==9.2.0",
     "httpx==0.29.0",
-    "fastapi==0.170.9",
-    "uvicorn==0.58.0",
-    "pydantic==2.14.4",
+    "math-faintune[api]",
 ]
 
 [tool.setuptools.packages.find]

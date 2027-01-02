@@ -23,7 +23,17 @@ from paintune.utils.problem_generator import generate_problems
 DATA_PATH = config.DATA_PATH
 
 
-def build_training_args(output_dir: str = OUTPUT_DIR) -> Seq2SeqTrainingArguments:
+def build_training_args(
+    output_dir: str = OUTPUT_DIR,
+    model_checkpoint: str | None = None,
+) -> Seq2SeqTrainingArguments:
+    checkpoint = model_checkpoint or config.get_model_checkpoint()
+    cuda_available = torch.cuda.is_available()
+    is_mt5 = "mt5" in checkpoint.lower()
+    # mT5는 FP16에서 NaN 오버플로 위험이 있으므로 CUDA에서 BF16(지원 시) 또는 FP32를 사용한다.
+    use_bf16 = cuda_available and is_mt5 and torch.cuda.is_bf16_supported()
+    use_fp16 = cuda_available and not is_mt5
+
     return Seq2SeqTrainingArguments(
         output_dir=output_dir,
         per_device_train_batch_size=BATCH_SIZE,
@@ -39,7 +49,8 @@ def build_training_args(output_dir: str = OUTPUT_DIR) -> Seq2SeqTrainingArgument
         metric_for_best_model="eval_loss",  # 평가 지표
         predict_with_generate=True,  # 대형 어휘(mT5) logits 텐서 적재 대신 생성 기반 평가
         generation_max_length=config.MAX_TARGET_LENGTH,
-        fp16=torch.cuda.is_available(),  # 16비트 정밀도는 GPU에서만
+        fp16=use_fp16,
+        bf16=use_bf16,
     )
 
 
@@ -79,6 +90,12 @@ def format_trainable_parameters(model) -> str:
     return f"trainable params: {trainable:,} || all params: {total:,} || trainable%: {ratio:.4f}"
 
 
+def _to_numpy(values):
+    if hasattr(values, "detach"):
+        return values.detach().cpu().numpy()
+    return np.asarray(values)
+
+
 def build_compute_metrics(tokenizer):
     """토큰 ID 또는 logits 예측을 디코딩해 math_accuracy 지표를 계산한다."""
 
@@ -86,12 +103,12 @@ def build_compute_metrics(tokenizer):
         predictions, labels = eval_pred
         if isinstance(predictions, tuple):
             predictions = predictions[0]
-        pred_array = np.asarray(predictions)
+        pred_array = _to_numpy(predictions)
         if pred_array.ndim == 3:
             pred_array = np.argmax(pred_array, axis=-1)
 
         pred_texts = decode_token_ids(pred_array, tokenizer)
-        label_texts = decode_token_ids(labels, tokenizer)
+        label_texts = decode_token_ids(_to_numpy(labels), tokenizer)
         return math_accuracy_metric((pred_texts, label_texts))
 
     return compute_metrics
@@ -136,7 +153,7 @@ def main():
     print(f"학습 가능한 파라미터: {format_trainable_parameters(model)}")
 
     # 5) 학습 설정
-    training_args = build_training_args()
+    training_args = build_training_args(model_checkpoint=checkpoint)
 
     # 6) Trainer 생성
     trainer = Seq2SeqTrainer(
