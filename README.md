@@ -70,7 +70,7 @@ HF_HUB_OFFLINE=1 .venv/bin/python -m pytest -q
 ```sh
 .venv/bin/python -m paintune.utils.train
 # 모델 변경 예시:
-MATH_FAINTUNE_MODEL=google/flan-t5-base .venv/bin/python -m paintune.utils.train
+MATH_FAINTUNE_MODEL=google/mt5-small .venv/bin/python -m paintune.utils.train
 ```
 
 ### 3. CLI 추론
@@ -104,7 +104,7 @@ curl -X POST http://127.0.0.1:8000/math-solver \
 
 ## 로컬 Git 훅 (선택)
 
-저장소에는 `.github/workflows/` 대신 로컬 검사 훅 `.githooks/pre-push`가 포함돼 있습니다. 훅은 `.github/workflows/` 부재, 추적 중인 `.history/` 파일 0건, `compileall`, `pytest -q`를 오프라인으로 확인합니다.
+저장소에는 `.github/workflows/` 대신 로컬 검사 훅 `.githooks/pre-push`가 포함돼 있습니다. 훅은 `.github/workflows/` 부재, 추적 중인 `.history/` 파일 0건(push 대상 커밋 트리 포함, 대소문자 무시), 현재 체크아웃의 `compileall` 및 `pytest -q`를 오프라인으로 확인하며 원격 브랜치 삭제 push는 건너뜁니다.
 
 ```sh
 # 훅 직접 실행

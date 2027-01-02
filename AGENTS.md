@@ -58,7 +58,7 @@ graphify update .                                   # 지식그래프, API 키 �
 ## 건드리면 안 되는 것
 
 - `pyproject.toml`의 핵심 버전 고정. 바꾸면 `TrainingArguments`·`Trainer` 인자가 깨질 수 있으니 테스트와 함께 별도 작업으로 다룹니다.
-- `results_math_specialized/`, 로그, `.env`, `.history/` 등은 커밋하지 않습니다 (`.gitignore` 및 `.githooks/pre-push`가 막음).
+- `results_math_specialized/`, 로그, `.env`, `.history/` 등은 커밋하지 않습니다 (`.gitignore`로 무시하며, `.githooks/pre-push` 활성화 시 `.github/workflows/`와 추적 중인 `.history/` 파일도 차단합니다).
 
 ## 알려진 문제 및 미확인 항목
 
@@ -86,10 +86,10 @@ graphify update .                                   # 지식그래프, API 키 �
 ## 이 프로젝트에 적용할 때
 
 - **1**: 워크트리는 `.worktrees/<이름>`. 새 워크트리에는 `.venv`가 없으므로 위 설치 명령부터 실행합니다.
-- **2**: 도메인은 `problem_generator.py`·`prompting.py`·`custom_metrics.py`(표준 라이브러리 전용), 어댑터는 `config.py`·`preprocess.py`, 진입점은 `train.py`·`infer.py`·`app.py`입니다. 계층 경계와 600줄 제한은 `tests/test_preprocess.py`가 AST로 강제합니다.
+- **2**: 도메인은 `problem_generator.py`·`prompting.py`·`custom_metrics.py`(표준 라이브러리 전용), 어댑터는 `config.py`·`preprocess.py`, 진입점은 `train.py`·`infer.py`·`app.py`입니다. 도메인/`app.py`의 금지 import와 `paintune/` 내 600줄 제한은 `tests/test_preprocess.py`가 AST로 강제합니다.
 - **3**: 프롬프트·타깃 생성은 `prompting.py` 하나로 통합돼 있습니다.
 - **4**: 600줄이 넘는 파일은 없습니다.
-- **6**: `pytest`(데이터·전처리·계층 경계·지표·배선·API)와 `.githooks/pre-push`(`.github/workflows/` 부재, `.history/` 추적 0건, `compileall`, `pytest -q`)가 규칙을 강제합니다.
+- **6**: `pytest`(데이터·전처리·계층 경계·지표·배선·API)와 `.githooks/pre-push`(활성화 시 `.github/workflows/` 부재, `.history/` 추적 0건, `compileall`, `pytest -q`)가 규칙을 강제합니다.
 - **7**: 원격은 이미 있습니다 (`origin`, 공개 저장소). 로컬 경로와 비밀값을 커밋하지 않습니다.
 - **8**: "전체 CI"는 `.githooks/pre-push`와 동일한 오프라인 `compileall` 및 `pytest -q`입니다. 배포 설정이 없으니 배포 단계는 건너뜁니다.
 - **9**: 병합 후 메인 체크아웃에서 `graphify update .`를 실행합니다.
